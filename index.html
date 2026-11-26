@@ -516,7 +516,7 @@
 <body>
 <div id="root"></div>
 <script type="text/babel">
-const APP_VERSION = 'm26'; // mobile app's own version counter — separate from the desktop file's v-numbers
+const APP_VERSION = 'm27'; // mobile app's own version counter — separate from the desktop file's v-numbers
 const { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } = React;
 
 // ─── CONSTANTS ──────────────────────────────────────────────────────────────
@@ -616,6 +616,21 @@ function parseDateForSort(dateStr) {
     return `${year}-${mo.padStart(2,'0')}-${dy.padStart(2,'0')}`;
   }
   return dateStr;
+}
+
+// Convert every transaction date to YYYY-MM-DD (the format the date picker uses).
+// Older CSV imports stored dates as M/D/YY. Returns the same object if nothing changed.
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function normalizeTxnDates(data) {
+  let changed = 0;
+  const transactions = (data.transactions || []).map(t => {
+    if (!t.date || ISO_DATE_RE.test(t.date)) return t;
+    const iso = parseDateForSort(t.date);
+    if (iso === t.date || !ISO_DATE_RE.test(iso)) return t; // unrecognised — leave as-is
+    changed++;
+    return { ...t, date: iso };
+  });
+  return changed ? { ...data, transactions } : data;
 }
 
 // Display any stored date as M/D/YY regardless of how it was originally stored.
@@ -832,7 +847,10 @@ function loadData() {
 
 function saveData(data) {
   saveDataIDB(data); // primary — no size limit
-  try { localStorage.setItem('pfm_data', JSON.stringify(data)); } catch {} // best-effort fast-load cache
+  // Best-effort fast-load cache. If the data is too big for localStorage, remove the
+  // old copy rather than leave a stale one behind (a stale copy caused data loss).
+  try { localStorage.setItem('pfm_data', JSON.stringify(data)); }
+  catch { try { localStorage.removeItem('pfm_data'); } catch {} }
 }
 
 
@@ -3139,7 +3157,7 @@ function importCSV(text, data, setData) {
     // Support simpleledger format: date, payee, cleared, debit, credit, account, category, notes
     txns.push({
       id: `csv_${i}_${Date.now()}`,
-      date: obj.date || obj.net || '',
+      date: parseDateForSort(obj.date || obj.net || ''),
       payee: obj.payee || '',
       cleared: obj.cleared || '',
       debit: parseFloat(obj.debit) || 0,
@@ -3523,6 +3541,11 @@ function App() {
   const [data, setDataRaw] = useState(() => loadData());
   const [fileHandle, setFileHandle] = useState(null);
   const [fileStatus, setFileStatus] = useState('checking'); // checking | connected | none
+  // SAFETY: nothing may be saved until the startup load from IndexedDB/file has
+  // finished. Without this, the net-worth snapshot effect could save the (possibly
+  // stale) localStorage copy into IndexedDB before IndexedDB was read, wiping data.
+  const [hydrated, setHydrated] = useState(false);
+  const hydratedRef = React.useRef(false);
 
   const fileHandleRef = React.useRef(null);
   fileHandleRef.current = fileHandle;
@@ -3569,15 +3592,26 @@ function App() {
       } else {
         setFileStatus(FSA_SUPPORTED ? 'none' : 'none');
       }
+      hydratedRef.current = true;
+      setHydrated(true);
     }
     init();
   }, []);
 
   function setData(d) {
     setDataRaw(d);
+    if (!hydratedRef.current) { console.warn('PFM: save skipped — startup load not finished'); return; }
     saveData(d);
     if (fileHandleRef.current) writeFsaFile(fileHandleRef.current, d);
   }
+
+  // ── Date cleanup: convert any M/D/YY dates to YYYY-MM-DD and save ──────────
+  // Runs only after the real data has loaded; does nothing once all dates match.
+  useEffect(() => {
+    if (!hydrated) return;
+    const fixed = normalizeTxnDates(data);
+    if (fixed !== data) setData(fixed);
+  }, [data, hydrated]);
 
   // ── Net worth snapshots — one per pay period ────────────────────────────────
   // Runs on every data change (any tab): upserts the current period's snapshot
@@ -3587,6 +3621,7 @@ function App() {
   useEffect(() => {
     const current = getPeriods(1)[0];
     if (!current) return;
+    if (!hydrated) return; // wait for the real data to load before snapshotting
     const pk = periodKey(current);
     const parts = computeNetWorthParts(data);
     const hist = data.netWorthHistory || [];
@@ -3596,7 +3631,7 @@ function App() {
     const rec = { period: pk, updated: `${now.getMonth()+1}/${now.getDate()}/${String(now.getFullYear()).slice(2)}`, ...parts };
     const newHist = existing ? hist.map(h => h.period === pk ? rec : h) : [...hist, rec];
     setData({ ...data, netWorthHistory: newHist });
-  }, [data]);
+  }, [data, hydrated]);
 
   async function handleLinkFile() {
     if (FSA_SUPPORTED) {

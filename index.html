@@ -303,6 +303,31 @@
     .mobile-menu button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: none; border: none; padding: 13px 14px; font-size: 14px; font-weight: 500; color: #222; border-radius: 8px; cursor: pointer; }
     .mobile-menu button:active { background: #f0f4fc; }
 
+    /* ─── Feedback mode ─── */
+    .fb-banner { position: fixed; left: 0; right: 0; top: var(--nav-h, 48px); z-index: 3050; background: #fdf0c8; color: #6b4e00; border-bottom: 1px solid #ecd28a; display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 13px; font-weight: 600; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+    .fb-banner .fb-msg { flex: 1; line-height: 1.3; }
+    .fb-banner button { border: 1px solid #d8b65a; background: #fff; color: #6b4e00; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .fb-banner button.fb-done { background: #6b4e00; color: #fff; border-color: #6b4e00; }
+    body.fb-active .screen { cursor: crosshair; }
+    .fb-hover { outline: 2px dashed #e08a00 !important; outline-offset: 1px; }
+    .fb-selected { outline: 3px solid #e08a00 !important; outline-offset: 1px; background-color: rgba(240,192,64,0.18) !important; }
+    .fb-sheet { position: fixed; left: 8px; right: 8px; bottom: calc(var(--tabbar-h, 56px) + 8px); z-index: 3100; background: #fff; border-radius: 16px; box-shadow: 0 10px 40px rgba(0,0,0,0.3); padding: 14px; max-height: 70dvh; overflow: auto; }
+    .fb-sheet h3 { margin: 0 0 8px; font-size: 15px; color: #1a3a5c; }
+    .fb-about { display: flex; align-items: flex-start; gap: 6px; background: #f4f6fa; border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #445; margin-bottom: 10px; line-height: 1.35; word-break: break-word; }
+    .fb-about button { margin-left: auto; border: none; background: none; color: #889; font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; }
+    .fb-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .fb-kinds button { border: 1px solid #ccd6f0; background: #fff; color: #1a3a5c; border-radius: 999px; padding: 7px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .fb-kinds button.on { background: #1a3a5c; color: #fff; border-color: #1a3a5c; }
+    .fb-sheet textarea, .fb-sheet input { width: 100%; box-sizing: border-box; border: 1px solid #ccd6f0; border-radius: 8px; padding: 10px; font-size: 16px; font-family: inherit; margin-bottom: 8px; }
+    .fb-sheet textarea { min-height: 96px; resize: vertical; }
+    .fb-actions { display: flex; gap: 8px; justify-content: flex-end; }
+    .fb-actions button { border: none; border-radius: 10px; padding: 11px 18px; font-size: 14px; font-weight: 700; cursor: pointer; }
+    .fb-actions .fb-cancel { background: #eef1f6; color: #445; }
+    .fb-actions .fb-send { background: #1a3a5c; color: #fff; }
+    .fb-actions .fb-send:disabled { opacity: 0.45; }
+    .fb-error { color: #cc2200; font-size: 12px; margin-bottom: 8px; }
+    .fb-toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tabbar-h, 56px) + 20px); background: rgba(26,58,92,0.95); color: #fff; font-size: 13px; font-weight: 600; padding: 10px 16px; border-radius: 999px; z-index: 3200; white-space: nowrap; }
+
     /* ─── This file is the dedicated phone app — these rules apply
        unconditionally (no @media gate), since it's never opened at desktop
        width. The desktop index.html stays a separate, untouched file. ─── */
@@ -516,7 +541,7 @@
 <body>
 <div id="root"></div>
 <script type="text/babel">
-const APP_VERSION = 'm27'; // mobile app's own version counter — separate from the desktop file's v-numbers
+const APP_VERSION = 'm28'; // mobile app's own version counter — separate from the desktop file's v-numbers
 const { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } = React;
 
 // ─── CONSTANTS ──────────────────────────────────────────────────────────────
@@ -3524,6 +3549,179 @@ function TransactionsScreen({ data, setData }) {
 }
 
 // ─── APP ROOT ───────────────────────────────────────────────────────────────
+// ─── FEEDBACK MODE ──────────────────────────────────────────────────────────
+// Lets anyone tap a part of the app and send feedback about it, without
+// leaving the app. Submissions are posted in the background to a Google Form
+// (the form is just a mailbox; responses land in its linked Google Sheet).
+// To use your own form: set url to your form's ".../formResponse" address and
+// each field to the matching "entry.NNN" id from the form's pre-filled link.
+// Leave url empty to hide the feature entirely.
+const FEEDBACK_FORM = {
+  url: '',
+  fields: { kind: '', message: '', screen: '', component: '', version: '', name: '' },
+};
+const FEEDBACK_ENABLED = !!FEEDBACK_FORM.url;
+const FB_KINDS = ["Something's broken", 'Idea / feature request', 'Something was confusing', 'Other'];
+
+// A short, human-readable description of a tapped element. Dollar amounts are
+// masked so people's own figures aren't sent along with their feedback.
+function fbDescribe(el) {
+  const clean = s => (s || '').replace(/\s+/g, ' ').trim();
+  const mask  = s => s.replace(/[-−]?\$?\s?\d[\d,]*\.\d{2}/g, '$•••');
+  const cut   = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
+  const firstLine = s => clean((s || '').split('\n').find(l => l.trim()) || '');
+  const own = firstLine(el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('placeholder') || el.innerText || el.value || '');
+  const parts = [];
+  // Nearest section heading (not table headers)
+  const sec = el.closest('section, [class*="card"], [class*="panel"], .txn-wrap, .bills-list, .cf-wrap');
+  if (sec) {
+    const h = sec.querySelector('h1, h2, h3, h4, [class*="title"]');
+    if (h && !h.contains(el) && !h.closest('table')) parts.push(cut(firstLine(h.innerText), 40));
+  }
+  const cell = el.closest('td, th');
+  if (cell && cell.parentElement) {
+    // Table: describe as row label + column header
+    const tr = cell.parentElement;
+    const label = [...tr.cells].map(c => firstLine(c.innerText)).find(Boolean) || '';
+    const table = cell.closest('table');
+    const headRow = table && (table.tHead ? table.tHead.rows[table.tHead.rows.length - 1] : null);
+    const col = headRow && headRow.cells[cell.cellIndex] ? firstLine(headRow.cells[cell.cellIndex].innerText) : '';
+    if (label) parts.push('row "' + cut(mask(label), 30) + '"');
+    if (col && col !== label) parts.push('column "' + cut(mask(col), 30) + '"');
+    if (own && own !== label && own !== col) parts.push('"' + cut(mask(own), 40) + '"');
+  } else {
+    const row = el.closest('li, [class*="row"], [class*="chip"], [class*="item"]');
+    const rowText = row && row !== el ? firstLine(row.innerText) : '';
+    if (rowText && rowText !== own) parts.push('in "' + cut(mask(rowText), 40) + '"');
+    parts.push(own ? '"' + cut(mask(own), 50) + '"' : '<' + el.tagName.toLowerCase() + '>');
+  }
+  if (!parts.length) parts.push('<' + el.tagName.toLowerCase() + '>');
+  const cls = typeof el.className === 'string' ? el.className.split(/\s+/).filter(c => c && !c.startsWith('fb-')).slice(0, 2).join('.') : '';
+  return { label: parts.join(' › '), tech: el.tagName.toLowerCase() + (cls ? '.' + cls : '') };
+}
+
+async function sendFeedback(values) {
+  const body = new URLSearchParams();
+  for (const [k, id] of Object.entries(FEEDBACK_FORM.fields)) {
+    if (id && values[k] != null && values[k] !== '') body.append(id, values[k]);
+  }
+  // no-cors: Google Forms doesn't allow reading the reply, but it records the
+  // response. A network failure still throws, which we report to the user.
+  await fetch(FEEDBACK_FORM.url, { method: 'POST', mode: 'no-cors', body });
+}
+
+function FeedbackMode({ screenLabel, onExit }) {
+  const [target, setTarget] = useState(null);   // { label, tech } or { general: true }
+  const [kind, setKind]     = useState('');
+  const [msg, setMsg]       = useState('');
+  const [name, setName]     = useState(() => localStorage.getItem('pfm_fb_name') || '');
+  const [sending, setSending] = useState(false);
+  const [error, setError]   = useState('');
+  const [toast, setToast]   = useState('');
+  const selectedEl = React.useRef(null);
+  const hoverEl    = React.useRef(null);
+
+  function clearSelected() { if (selectedEl.current) selectedEl.current.classList.remove('fb-selected'); selectedEl.current = null; }
+
+  useEffect(() => {
+    document.body.classList.add('fb-active');
+    // Taps on the feedback UI itself and on navigation pass through untouched;
+    // everything else is captured and selects the element instead of acting.
+    const passThrough = t => !t || !t.closest || t.closest('.fb-ui, .tabbar, .nav-tab, .nav-menu-btn, .mobile-menu-overlay');
+    const block = e => { if (passThrough(e.target)) return; e.preventDefault(); e.stopPropagation(); };
+    const onClick = e => {
+      if (passThrough(e.target)) return;
+      e.preventDefault(); e.stopPropagation();
+      const el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+      if (!el || el === document.body) return;
+      clearSelected();
+      el.classList.add('fb-selected');
+      selectedEl.current = el;
+      setTarget(fbDescribe(el));
+      setError('');
+    };
+    const onOver = e => {
+      if (hoverEl.current) hoverEl.current.classList.remove('fb-hover');
+      if (passThrough(e.target) || e.target === document.body) { hoverEl.current = null; return; }
+      hoverEl.current = e.target; e.target.classList.add('fb-hover');
+    };
+    const onKey = e => { if (e.key === 'Escape') onExit(); };
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('mousedown', block, true);   // stops inputs focusing / selects opening
+    document.addEventListener('submit', block, true);
+    document.addEventListener('mouseover', onOver, true);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.body.classList.remove('fb-active');
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('mousedown', block, true);
+      document.removeEventListener('submit', block, true);
+      document.removeEventListener('mouseover', onOver, true);
+      document.removeEventListener('keydown', onKey);
+      if (hoverEl.current) hoverEl.current.classList.remove('fb-hover');
+      clearSelected();
+    };
+  }, []);
+
+  function closeSheet() { clearSelected(); setTarget(null); setKind(''); setMsg(''); setError(''); }
+
+  async function submit() {
+    if (!msg.trim() || sending) return;
+    setSending(true); setError('');
+    const device = (/iPhone|iPad/.test(navigator.userAgent) ? 'iOS' : /Android/.test(navigator.userAgent) ? 'Android' : /Mac/.test(navigator.userAgent) ? 'Mac' : 'Other')
+      + ' · ' + window.innerWidth + '×' + window.innerHeight;
+    try {
+      await sendFeedback({
+        kind: kind || 'Other',
+        message: msg.trim(),
+        screen: screenLabel,
+        component: target && !target.general ? (target.label + '  [' + target.tech + ']') : '(general feedback)',
+        version: APP_VERSION + ' · ' + device,
+        name: name.trim(),
+      });
+      localStorage.setItem('pfm_fb_name', name.trim());
+      closeSheet();
+      setToast('Thanks — feedback sent');
+      setTimeout(() => setToast(''), 2500);
+    } catch {
+      setError("Couldn't send — check your connection and try again.");
+    }
+    setSending(false);
+  }
+
+  return (
+    <div className="fb-ui">
+      <div className="fb-banner">
+        <span className="fb-msg">Feedback mode — tap anything to comment on it</span>
+        <button onClick={() => { clearSelected(); setTarget({ general: true }); setError(''); }}>General</button>
+        <button className="fb-done" onClick={onExit}>Done</button>
+      </div>
+      {target && (
+        <div className="fb-sheet">
+          <h3>{target.general ? 'General feedback' : 'Feedback on this'}</h3>
+          {!target.general && (
+            <div className="fb-about">
+              <span><b>{screenLabel}</b> › {target.label}</span>
+              <button title="Don't include this description" onClick={() => { clearSelected(); setTarget({ general: true }); }}>×</button>
+            </div>
+          )}
+          <div className="fb-kinds">
+            {FB_KINDS.map(k => <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{k}</button>)}
+          </div>
+          <textarea value={msg} onChange={e => setMsg(e.target.value)} placeholder="What happened, or what would make this better?" autoFocus />
+          <input value={name} onChange={e => setName(e.target.value)} placeholder="Your name (optional)" autoComplete="name" />
+          {error && <div className="fb-error">{error}</div>}
+          <div className="fb-actions">
+            <button className="fb-cancel" onClick={closeSheet}>Cancel</button>
+            <button className="fb-send" disabled={!msg.trim() || sending} onClick={submit}>{sending ? 'Sending…' : 'Send'}</button>
+          </div>
+        </div>
+      )}
+      {toast && <div className="fb-toast">{toast}</div>}
+    </div>
+  );
+}
+
 function App() {
   const VALID_TABS = ['cashflow', 'transactions', 'ledger', 'dashboard'];
   const [tab, setTab] = useState(() => {
@@ -3727,6 +3925,7 @@ function App() {
     dashboard: <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /></svg>,
   };
   const [showMenu, setShowMenu] = useState(false);
+  const [feedbackOn, setFeedbackOn] = useState(false);
 
   return (
     <div>
@@ -3772,6 +3971,9 @@ function App() {
             )}
             <button onClick={()=>{ setShowMenu(false); handleImport(); }}>⬆ Import data (JSON / CSV)</button>
             <button onClick={()=>{ setShowMenu(false); handleExport(); }}>⬇ {fileHandle ? 'Save to data.json' : 'Export data (JSON)'}</button>
+            {FEEDBACK_ENABLED && (
+              <button onClick={()=>{ setShowMenu(false); setFeedbackOn(true); }}>💬 Give feedback</button>
+            )}
           </div>
         </div>
       )}
@@ -3779,6 +3981,7 @@ function App() {
       {tab === 'dashboard' && <DashboardScreen data={data} />}
       {tab === 'transactions' && <TransactionsScreen data={data} setData={setData} />}
       {tab === 'ledger'    && <LedgerScreen data={data} setData={setData} onOpenTxns={openTxns} />}
+      {feedbackOn && <FeedbackMode screenLabel={(tabs.find(t => t.id === tab) || {}).label || tab} onExit={() => setFeedbackOn(false)} />}
       <nav className="tabbar">
         {tabs.map(t => (
           <button key={t.id} className={`tabbar-btn ${tab===t.id?'active':''}`} onClick={()=>switchTab(t.id)}>

@@ -297,6 +297,11 @@
     /* Mobile overflow menu (Import / Export / Link) */
     .nav-menu-btn { margin-left: auto; background: none; border: none; color: #aac4e0; font-size: 22px; line-height: 1; padding: 6px 10px; cursor: pointer; border-radius: 6px; }
     .nav-menu-btn:active { background: rgba(255,255,255,0.12); }
+    .nav-fb-btn { margin-left: auto; background: none; border: none; color: #aac4e0; padding: 6px 8px; cursor: pointer; border-radius: 8px; display: flex; align-items: center; }
+    .nav-fb-btn svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .nav-fb-btn:active { background: rgba(255,255,255,0.12); }
+    .nav-fb-btn.on { background: #f0c040; color: #1a3a5c; }
+    .nav-fb-btn + .nav-menu-btn { margin-left: 0; }
     .mobile-menu-overlay { position: fixed; inset: 0; z-index: 2500; background: rgba(0,0,0,0.28); }
     .mobile-menu { position: absolute; top: calc(52px + env(safe-area-inset-top)); right: 8px; background: #fff; border-radius: 12px; box-shadow: 0 10px 36px rgba(0,0,0,0.28); padding: 6px; min-width: 220px; }
     .mobile-menu .menu-status { padding: 10px 14px 8px; font-size: 12px; color: #888; border-bottom: 1px solid #eee; margin-bottom: 4px; }
@@ -541,7 +546,7 @@
 <body>
 <div id="root"></div>
 <script type="text/babel">
-const APP_VERSION = 'm28'; // mobile app's own version counter — separate from the desktop file's v-numbers
+const APP_VERSION = 'm29'; // mobile app's own version counter — separate from the desktop file's v-numbers
 const { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } = React;
 
 // ─── CONSTANTS ──────────────────────────────────────────────────────────────
@@ -3634,7 +3639,7 @@ function FeedbackMode({ screenLabel, onExit }) {
     document.body.classList.add('fb-active');
     // Taps on the feedback UI itself and on navigation pass through untouched;
     // everything else is captured and selects the element instead of acting.
-    const passThrough = t => !t || !t.closest || t.closest('.fb-ui, .tabbar, .nav-tab, .nav-menu-btn, .mobile-menu-overlay');
+    const passThrough = t => !t || !t.closest || t.closest('.fb-ui, .tabbar, .nav-tab, .nav-menu-btn, .nav-fb-btn, .mobile-menu-overlay');
     const block = e => { if (passThrough(e.target)) return; e.preventDefault(); e.stopPropagation(); };
     const onClick = e => {
       if (passThrough(e.target)) return;
@@ -3947,6 +3952,12 @@ function App() {
             <button key={t.id} className={`nav-tab ${tab===t.id?'active':''}`} onClick={()=>switchTab(t.id)}>{t.label}</button>
           ))}
         </div>
+        {FEEDBACK_ENABLED && (
+          <button className={`nav-fb-btn ${feedbackOn ? 'on' : ''}`} title={feedbackOn ? 'Exit feedback mode' : 'Give feedback'}
+            aria-label={feedbackOn ? 'Exit feedback mode' : 'Give feedback'} onClick={()=>setFeedbackOn(v=>!v)}>
+            <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><line x1="8" y1="9" x2="16" y2="9" /><line x1="8" y1="13" x2="13" y2="13" /></svg>
+          </button>
+        )}
         <button className="nav-menu-btn" title="More options" onClick={()=>setShowMenu(v=>!v)}>⋯</button>
         <div className="nav-right">
           {fileStatus === 'connected'
@@ -3978,9 +3989,6 @@ function App() {
             )}
             <button onClick={()=>{ setShowMenu(false); handleImport(); }}>⬆ Import data (JSON / CSV)</button>
             <button onClick={()=>{ setShowMenu(false); handleExport(); }}>⬇ {fileHandle ? 'Save to data.json' : 'Export data (JSON)'}</button>
-            {FEEDBACK_ENABLED && (
-              <button onClick={()=>{ setShowMenu(false); setFeedbackOn(true); }}>💬 Give feedback</button>
-            )}
           </div>
         </div>
       )}

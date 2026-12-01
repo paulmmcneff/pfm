@@ -3557,8 +3557,15 @@ function TransactionsScreen({ data, setData }) {
 // each field to the matching "entry.NNN" id from the form's pre-filled link.
 // Leave url empty to hide the feature entirely.
 const FEEDBACK_FORM = {
-  url: '',
-  fields: { kind: '', message: '', screen: '', component: '', version: '', name: '' },
+  url: 'https://docs.google.com/forms/d/e/1FAIpQLSfSWAX8x62a1YfQzPtysStgK-Z5qWmzWMqWLUz0tvTDuQZQlQ/formResponse',
+  fields: {
+    kind:      'entry.1006262065',  // Type
+    message:   'entry.606945211',   // Message
+    screen:    'entry.2097083774',  // Screen
+    component: 'entry.1318364488',  // Part of the app
+    version:   'entry.2114260460',  // App version
+    name:      'entry.1279709047',  // Name
+  },
 };
 const FEEDBACK_ENABLED = !!FEEDBACK_FORM.url;
 const FB_KINDS = ["Something's broken", 'Idea / feature request', 'Something was confusing', 'Other'];
